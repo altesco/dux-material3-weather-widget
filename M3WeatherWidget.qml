@@ -97,34 +97,6 @@ DesktopPluginComponent {
     }
     readonly property int iconPixelSize: Math.round(Math.max(28, side * 0.325))
 
-    // Exact stadium/pill capsule measured from the phone screenshot:
-    // width:height = 2.5:3.086 (H/W = 1.2343), full semicircle caps, rotated +45 deg CW.
-    function buildPebblePath(width, height) {
-        if (width <= 0 || height <= 0)
-            return "";
-        const w = 2.5;
-        const h = 3.086;
-        const r = w / 2.0;        // 1.25 (full semicircle caps)
-        const d = (h - w) / 2.0;  // 0.35 (half distance between cap centers)
-        const k = 0.5522847498307936 * r;
-        const ca = Math.cos(Math.PI / 4.0);
-        const sa = Math.sin(Math.PI / 4.0);
-        const halfExtent = d * ca + r;
-        const s = (Math.min(width, height) / 2.0) / halfExtent;
-        const cx = width / 2.0;
-        const cy = height / 2.0;
-        const p = (lx, ly) => (cx + (lx * ca - ly * sa) * s).toFixed(3) + " " + (cy + (lx * sa + ly * ca) * s).toFixed(3);
-
-        // Start at top-right of right straight edge, go clockwise
-        return "M " + p(r, -d) +
-            " L " + p(r, d) +
-            " C " + p(r, d + k) + ", " + p(k, d + r) + ", " + p(0, d + r) +
-            " C " + p(-k, d + r) + ", " + p(-r, d + k) + ", " + p(-r, d) +
-            " L " + p(-r, -d) +
-            " C " + p(-r, -d - k) + ", " + p(-k, -d - r) + ", " + p(0, -d - r) +
-            " C " + p(k, -d - r) + ", " + p(r, -d - k) + ", " + p(r, -d) + " Z";
-    }
-
     Item {
         id: container
         anchors.centerIn: parent
@@ -142,9 +114,7 @@ DesktopPluginComponent {
                 strokeColor: "transparent"
                 strokeWidth: 0
                 PathSvg {
-                    path: root.widgetShape === "pebble"
-                        ? root.buildPebblePath(root.side, root.side)
-                        : MaterialShapes.getSvgPath(root.widgetShape, root.side, root.side, 0)
+                    path: MaterialShapes.getSvgPath(root.widgetShape, root.side, root.side, 0)
                 }
             }
         }
@@ -152,7 +122,7 @@ DesktopPluginComponent {
         // Upper-right temperature label anchored by its exact center from the phone screenshot:
         //   center = (0.599, 0.389), offset from (0.5, 0.5) = (+0.099, -0.111)
         // Measured on GoogleSans-Medium: visible "-9°" center matches line-box center within 0.75%.
-        Text {
+        StyledText {
             id: tempLabel
             text: root.tempText
             color: root.tempColor
