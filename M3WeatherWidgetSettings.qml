@@ -46,6 +46,23 @@ PluginSettings {
         defaultValue: false
     }
 
+    SliderSetting {
+        settingKey: "backgroundOpacity"
+        label: I18n.tr("Background Opacity")
+        description: I18n.tr("Opacity of the widget background shape")
+        defaultValue: 100
+        minimum: 0
+        maximum: 100
+        unit: "%"
+    }
+
+    ToggleSetting {
+        settingKey: "useSystemBlur"
+        label: I18n.tr("Use System Blur")
+        description: I18n.tr("Blur the wallpaper behind the shape when system blur is enabled in Dux Shell")
+        defaultValue: false
+    }
+
     SelectionSetting {
         settingKey: "colorMode"
         label: I18n.tr("Color Theme")

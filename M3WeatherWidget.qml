@@ -1,5 +1,7 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Shapes
+import QtQuick.Window
 import Quickshell
 import qs.Common
 import qs.Services
@@ -24,6 +26,8 @@ DesktopPluginComponent {
     // Settings
     property string widgetShape: pluginData.widgetShape ?? "pebble"
     property bool showTempUnit: pluginData.showTempUnit ?? false
+    property real backgroundOpacity: Math.max(0.0, Math.min(1.0, (pluginData.backgroundOpacity ?? 100) / 100.0))
+    property bool useSystemBlur: pluginData.useSystemBlur ?? false
     property string colorMode: pluginData.colorMode ?? "system"
     property color customBgColor: pluginData.customBgColor ?? "#EBF0FA"
     property color customTempColor: pluginData.customTempColor ?? "#2B2E34"
@@ -62,11 +66,54 @@ DesktopPluginComponent {
     }
 
     // Colors: system Material You tokens by default, or user custom colors
-    readonly property color bgColor: {
+    readonly property color baseBgColor: {
         if (colorMode === "custom")
             return customBgColor;
         return Theme.primaryContainer !== undefined ? Theme.primaryContainer : Theme.surfaceContainerHigh;
     }
+
+    readonly property color bgColor: Theme.withAlpha
+        ? Theme.withAlpha(baseBgColor, root.backgroundOpacity)
+        : Qt.rgba(baseBgColor.r, baseBgColor.g, baseBgColor.b, root.backgroundOpacity)
+
+    // System blur state: mirrors Dux Shell's BlurService.enabled toggle and strength.
+    // Reads live geometry directly from the host DesktopWidgetContent loader so the
+    // wallpaper crop tracks the widget pixel-for-pixel (including while dragging).
+    readonly property var hostLoader: root.parent
+    readonly property var hostGeom: hostLoader?.geometry ?? null
+    readonly property var hostScreen: hostLoader?.screen ?? root.Window.window?.screen ?? null
+    readonly property var lockBgItem: root.lockScreen ? (hostLoader?.lockHost?.backgroundItem ?? null) : null
+    readonly property bool useLockBg: root.lockScreen && root.lockBgItem !== null
+    readonly property real screenW: hostGeom?.screenWidth ?? hostScreen?.width ?? 1920
+    readonly property real screenH: hostGeom?.screenHeight ?? hostScreen?.height ?? 1080
+    readonly property real widgetPosX: hostGeom?.widgetX ?? 0
+    readonly property real widgetPosY: hostGeom?.widgetY ?? 0
+
+    readonly property string rawWallpaperPath: {
+        if (root.lockScreen && typeof SettingsData !== "undefined" && SettingsData.lockScreenWallpaperPath)
+            return SettingsData.lockScreenWallpaperPath;
+        const name = hostScreen?.name ?? "";
+        if (typeof SessionData.getMonitorWallpaper === "function" && name !== "") {
+            const perMon = SessionData.getMonitorWallpaper(name);
+            if (perMon && perMon !== "")
+                return perMon;
+        }
+        return SessionData.wallpaperPath || "";
+    }
+    readonly property string wallpaperUrl: {
+        let p = rawWallpaperPath;
+        if (!p || p === "")
+            return "";
+        if (typeof VideoWallpaperService !== "undefined" && typeof VideoWallpaperService.imageFor === "function")
+            p = VideoWallpaperService.imageFor(p);
+        if (!p || p === "")
+            return "";
+        if (p.startsWith("file://") || p.startsWith("http"))
+            return p;
+        return "file://" + p.split("/").map(seg => encodeURIComponent(seg)).join("/");
+    }
+    readonly property real systemBlurAmount: Math.max(0.25, Math.min(1.0, (BlurService.strength || 56) / 72.0))
+    readonly property bool blurActive: root.useSystemBlur && BlurService.enabled && (root.useLockBg || root.wallpaperUrl !== "") && root.backgroundOpacity < 0.999
 
     readonly property color tempColor: {
         if (colorMode === "custom")
@@ -102,6 +149,105 @@ DesktopPluginComponent {
         anchors.centerIn: parent
         width: root.side
         height: root.side
+
+        // Vector alpha mask matching the exact M3 shape for frosted-glass blur
+        Item {
+            id: blurMaskItem
+            anchors.fill: parent
+            visible: false
+            layer.enabled: root.blurActive
+
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                ShapePath {
+                    fillColor: "white"
+                    fillRule: ShapePath.WindingFill
+                    strokeColor: "transparent"
+                    strokeWidth: 0
+                    PathSvg {
+                        path: MaterialShapes.getSvgPath(root.widgetShape, root.side, root.side, 0)
+                    }
+                }
+            }
+        }
+
+        // Hidden padded wallpaper canvas offset to match this widget's exact screen coordinates
+        Item {
+            id: wallpaperSample
+            readonly property real pad: 64
+            x: -pad
+            y: -pad
+            width: parent.width + pad * 2
+            height: parent.height + pad * 2
+            visible: false
+            clip: true
+            layer.enabled: root.blurActive
+
+            Image {
+                id: blurWallImg
+                visible: !root.useLockBg
+                x: -(root.widgetPosX + (root.width - root.side) / 2 - wallpaperSample.pad)
+                y: -(root.widgetPosY + (root.height - root.side) / 2 - wallpaperSample.pad)
+                width: root.screenW
+                height: root.screenH
+                source: (root.blurActive && !root.useLockBg) ? root.wallpaperUrl : ""
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: true
+                smooth: true
+            }
+
+            ShaderEffectSource {
+                anchors.fill: parent
+                visible: root.useLockBg
+                sourceItem: root.lockBgItem
+                sourceRect: Qt.rect(
+                    root.widgetPosX + (root.width - root.side) / 2 - wallpaperSample.pad,
+                    root.widgetPosY + (root.height - root.side) / 2 - wallpaperSample.pad,
+                    width,
+                    height
+                )
+                live: root.blurActive && root.useLockBg
+            }
+        }
+
+        // Blur the padded region first so edges never darken or clip
+        MultiEffect {
+            id: blurredWallpaper
+            x: -wallpaperSample.pad
+            y: -wallpaperSample.pad
+            width: wallpaperSample.width
+            height: wallpaperSample.height
+            source: wallpaperSample
+            visible: root.blurActive
+            blurEnabled: root.blurActive
+            blur: root.systemBlurAmount
+            blurMax: 48
+            autoPaddingEnabled: false
+        }
+
+        ShaderEffectSource {
+            id: wallpaperSnapshot
+            anchors.fill: parent
+            sourceItem: blurredWallpaper
+            sourceRect: Qt.rect(wallpaperSample.pad, wallpaperSample.pad, parent.width, parent.height)
+            hideSource: true
+            live: root.blurActive
+            visible: false
+        }
+
+        // Mask the crisp blurred slice cleanly to the active M3 shape
+        MultiEffect {
+            id: blurBackdrop
+            anchors.fill: parent
+            source: wallpaperSnapshot
+            visible: root.blurActive
+            maskEnabled: true
+            maskSource: blurMaskItem
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
+        }
 
         // Crisp GPU vector background silhouette (pebble by default, or any chosen M3 shape)
         Shape {
